@@ -1,7 +1,7 @@
 name: football-1xbet
 on:
   schedule:
-    - cron: "53 * * * *"   # احتياط فقط؛ التشغيل الأساسي من cron-job.org
+    - cron: "44 * * * *"   # احتياط فقط؛ التشغيل الأساسي من cron-job.org
   workflow_dispatch: {}          # زر تشغيل يدوي
 permissions:
   contents: write
