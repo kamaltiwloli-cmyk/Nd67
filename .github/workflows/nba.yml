@@ -1,7 +1,7 @@
 name: nba-1xbet
 on:
   schedule:
-    - cron: "23 * * * *"   # احتياط فقط؛ التشغيل الأساسي من cron-job.org
+    - cron: "14 * * * *"   # احتياط فقط؛ التشغيل الأساسي من cron-job.org
   workflow_dispatch: {}          # زر تشغيل يدوي
 permissions:
   contents: write
