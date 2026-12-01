@@ -35,6 +35,7 @@ NBA_CHAMP = 13589
 HORIZON_H = 36          # نلتقط المباريات التي تبدأ خلال 36 ساعة
 X1_SG = {"Players' stats", "Fouls", "Rebounds", "Assists", "Three-Point Field Goals Scored",
          "Two-Point Field Goals Scored", "Free Throws Scored"}
+X1_PERIODS = os.environ.get("X1_PERIODS", "1") == "1"   # أسواق الأرباع والأشواط (رئيسية + إحصاء اللاعبين/الرميات)
 DBR_KEY = os.environ.get("DATABALLR_API_KEY", "").strip()
 
 S = requests.Session(impersonate="chrome124")
@@ -96,6 +97,49 @@ def dbr(path):
 def x1(path):
     j = get(X1 + path, headers={"Accept": "application/json"}, pause=0.4)
     return (j or {}).get("Value") if isinstance(j, dict) else None
+
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+_tl = threading.local()
+X1_WORKERS = int(os.environ.get("X1_WORKERS", "3"))
+
+
+def _x1_thread(path):
+    """طلب واحد بجلسة خاصة بكل خيط وبنفس التمهّل (0.4 ث) داخل الخيط."""
+    if not hasattr(_tl, "s"):
+        _tl.s, _tl.last = requests.Session(impersonate="chrome124"), 0.0
+    for i in range(3):
+        if elapsed() > BUDGET + 15:
+            return None
+        w = 0.4 - (time.time() - _tl.last)
+        if w > 0:
+            time.sleep(w)
+        _tl.last = time.time()
+        try:
+            r = _tl.s.get(X1 + path, timeout=20, headers={"Accept": "application/json"})
+            if r.status_code == 200:
+                j = r.json()
+                return j.get("Value") if isinstance(j, dict) else None
+            if r.status_code == 429:
+                time.sleep(min(10, int(r.headers.get("Retry-After", "10"))))
+                continue
+            if r.status_code in (400, 401, 403, 404):
+                return None
+        except Exception:
+            pass
+        time.sleep(3 * (i + 1))
+    return None
+
+
+def x1_subgames(sgs):
+    """sgs = [(label, sg_id)] -> [(label, value)] بالترتيب، جلب متوازٍ بعدد X1_WORKERS."""
+    if not sgs:
+        return []
+    paths = [f"GetGameZip?id={i}&lng=en&isSubGames=true&GroupEvents=true&countevents=1000&country=1" for _, i in sgs]
+    with ThreadPoolExecutor(max_workers=X1_WORKERS) as ex:
+        vals = list(ex.map(_x1_thread, paths))
+    return [(lab, v) for (lab, _), v in zip(sgs, vals) if v]
 
 
 RUN_TAG = [""]   # HHMM لكل تشغيل -> ملف مستقل (لا إعادة كتابة لملفات قديمة في git)
@@ -275,13 +319,15 @@ def x1_prices(t0, state, log):
         if not full:
             continue
         parts = [("main", full)]
+        want = []
         for sg in full.get("SG", []) or []:
-            if elapsed() > BUDGET:
-                break
-            if (sg.get("TG") or "") in X1_SG and not (sg.get("PN") or ""):
-                sv = x1(f"GetGameZip?id={sg['I']}&lng=en&isSubGames=true&GroupEvents=true&countevents=1000&country=1")
-                if sv:
-                    parts.append((sg["TG"], sv))
+            tg, pn = (sg.get("TG") or ""), (sg.get("PN") or "")
+            if tg in X1_SG and not pn:
+                want.append((tg, sg["I"]))                      # المباراة كاملة (كما كان)
+            elif X1_PERIODS and pn and (tg in X1_SG or not tg):
+                want.append((f"{tg or 'main'} | {pn}", sg["I"]))  # الأرباع والأشواط (رئيسية + إحصاء)
+        if elapsed() <= BUDGET:
+            parts += x1_subgames(want)
         for tg, pv in parts:
             for G, T, P, pn, pid, C in x1_events(pv):
                 key = f"X|{gid}|{tg}|{G}|{T}|{P}|{pid}"
