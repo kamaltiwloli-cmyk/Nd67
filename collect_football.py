@@ -14,9 +14,11 @@ C.DATA = os.path.join(ROOT, "data_football")
 CACHE = os.path.join(ROOT, "cache_fb")
 LEAGUES = {"EPL": 88637, "Bundesliga": 96463, "LaLiga": 127733, "SerieA": 110163, "Ligue1": 12821}
 HORIZON_H = 36
-# أسواق المباراة كاملة فقط (بلا أشواط) حفاظاً على الوقت
-SG_KEEP = {"Corners", "Yellow Cards", "Cards", "Cards. Stats", "Fouls", "Offsides", "Shots On Target",
-           "Shots Towards The Goal", "Players' stats", "Throw-ins", "Goal Kicks", "Saves", "Tackles"}
+# كل الأقسام الفرعية التي يعرضها الموقع تُجمع (المطابقة بلا حساسية لحالة الأحرف، مثل "Goal kicks").
+# FB_ALL_SG=0 يعيد السلوك القديم (القائمة أدناه فقط).
+SG_KEEP = {s.lower() for s in ("Corners", "Yellow Cards", "Cards", "Cards. Stats", "Fouls", "Offsides", "Shots On Target",
+           "Shots Towards The Goal", "Players' stats", "Throw-ins", "Goal kicks", "Saves", "Tackles")}
+ALL_SG = os.environ.get("FB_ALL_SG", "1") == "1"
 PSEUDO = {"home", "away", "hosts", "guests"}
 PERIODS = os.environ.get("FB_PERIODS", "0") == "1"   # أسواق الشوطين أيضاً
 
@@ -56,15 +58,19 @@ def run_once():
         if not full:
             continue
         parts = [("main", full)]
+        want = []
         for sg in full.get("SG", []) or []:
-            if C.elapsed() > C.BUDGET:
-                break
             tg, pn = (sg.get("TG") or ""), (sg.get("PN") or "")
-            if tg in SG_KEEP and (not pn or (PERIODS and pn in ("1st half", "2nd half"))):
-                sv = C.x1(f"GetGameZip?id={sg['I']}&lng=en&isSubGames=true&GroupEvents=true&countevents=1000&country=1")
-                if sv:
-                    parts.append((f"{tg} | {pn}" if pn else tg, sv))
-                    sgs += 1
+            if not pn:
+                ok_sg = bool(tg) and (ALL_SG or tg.lower() in SG_KEEP)
+            else:
+                ok_sg = PERIODS and (ALL_SG or tg.lower() in SG_KEEP) and (ALL_SG or pn in ("1st half", "2nd half"))
+            if ok_sg:
+                want.append((f"{tg or 'main'} | {pn}" if pn else tg, sg["I"]))
+        if C.elapsed() <= C.BUDGET:
+            got = C.x1_subgames(want)
+            parts += got
+            sgs += len(got)
         for tg, pv in parts:
             for G, T, P, pn, pid, Cc in C.x1_events(pv):
                 key = f"F|{gid}|{tg}|{G}|{T}|{P}|{pid}"
